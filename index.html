@@ -113,17 +113,18 @@
         </span>
       </label>
     </div>
-    <p class="catalog__count" id="catalogCount"></p>
-    <div class="grid" id="productGrid"></div>
-    <button class="btn btn--ghost more" id="moreBtn" hidden></button>
+    <p class="catalog__count" id="catalogCount" role="status"></p>
     <div class="empty" id="emptyState" hidden>
-      <p><b>Ничего не нашлось.</b></p>
+      <p><b id="emptyTitle">Ничего не нашлось.</b></p>
       <p>Скорее всего, нужная деталь есть или привезём под заказ. Позвоните или напишите в MAX — назовите машину или артикул.</p>
+      <button class="btn btn--ghost" id="retryCatalog" type="button" hidden>Повторить загрузку</button>
       <a class="btn btn--call" href="tel:+79147036933">Позвонить: 8 914 703-69-33</a>
       <a class="btn btn--max" data-max href="#" target="_blank" rel="noopener" hidden>Написать в MAX</a>
       <button class="btn btn--max" id="emptyMax" type="button" hidden></button>
       <p class="ask__tip" id="emptyTip" hidden></p>
     </div>
+    <div class="grid" id="productGrid"></div>
+    <button class="btn btn--ghost more" id="moreBtn" hidden></button>
   </main>
 
   <section class="stats" aria-label="Коротко о магазине">
@@ -373,7 +374,7 @@
 
   <script src="data/parts-1.js?v=202611281444"></script>
   <script src="ru-search.js?v=20261117a"></script>
-  <script src="script.js?v=202611220853r4"></script>
+  <script src="script.js?v=20261209a"></script>
   <script src="metrika.js?v=20261115a"></script>
 </body>
 </html>

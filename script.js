@@ -83,7 +83,7 @@ document.querySelectorAll("[data-podbor]").forEach(btn => {
 });
 
 // Данные из прайсов: словари + строки [раздел, бренд#, артикул, название#, сторона#, применимость#, цена, распродажа, номера]
-// Каталог грузится частями: data/parts-1.js (главные разделы, сразу), потом parts-2.js … parts-5.js (остальное, по очереди).
+// Главные разделы приходят сразу, остальные части каталога загружаются по запросу.
 // Бренды и стороны приходят целиком в первой части, названия и применимость — дополняются из следующих.
 const D = PARTS_DATA;
 const PART_CATEGORIES = D.c, PARTS_UPDATED = D.u;
@@ -108,8 +108,9 @@ const ITEMS = [];
 // Главное в магазине — амортизаторы, стойки и пружины: они первыми, внутри них сначала KYB и OBK
 const MAIN_CATS = [0, 1, 2];
 const isMainCat = it => MAIN_CATS.includes(it.cat);
-let FULL = false; // догрузилась ли вторая часть каталога
-let OEM = 0; // дополнительные номера data/oem.js: 0 — не грузили, 1 — грузим, 2 — загружены
+let catalogStatus = "idle", oemStatus = "idle";
+const pendingParts = [];
+const PRICE_CHANGED = "Прайс обновился. Обновите страницу, чтобы получить актуальный каталог.";
 
 // Добавить часть каталога: словари названий и применимости дополняются, товары — в общий список.
 // sort=false — для промежуточных частей: сортируем один раз, когда пришла последняя (М32)
@@ -218,6 +219,7 @@ function rememberCar() {
 
 const $ = id => document.getElementById(id);
 const grid = $("productGrid"), count = $("catalogCount"), empty = $("emptyState"), moreBtn = $("moreBtn");
+const retryCatalog = $("retryCatalog");
 const searchInput = $("searchInput"), brandInput = $("brandInput");
 // Итоговые цифры всего каталога приходят в первой части — показываем их сразу
 const SALE_COUNT = D.sale ?? ITEMS.filter(it => it.sale).length;
@@ -266,10 +268,11 @@ function suggest(input, list, getItems, onPick) {
   });
   input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
   input.addEventListener("keydown", e => { if (e.key === "Escape") list.hidden = true; });
+  return show;
 }
 
 // Бренд: вводите часть названия — сайт предлагает подходящие (KYB и OBK первыми)
-suggest(brandInput, $("brandList"), q => {
+const showBrandSuggestions = suggest(brandInput, $("brandList"), q => {
   const inCat = catInfo().brands; // только бренды, которые есть в выбранном разделе
   const found = brandOrder.filter(b => inCat[b] && (!q || b.toLowerCase().includes(q)))
     .sort((a, b) => (q ? (b.toLowerCase().startsWith(q) - a.toLowerCase().startsWith(q)) : 0));
@@ -279,6 +282,12 @@ suggest(brandInput, $("brandList"), q => {
   brandInput.value = it.value;
   brandInput.blur();
   reset();
+});
+brandInput.addEventListener("focus", () => {
+  if (!MAIN_CATS.includes(state.cat) && catalogStatus === "idle") {
+    loadRest();
+    render();
+  }
 });
 brandInput.addEventListener("search", () => { if (!brandInput.value && state.brand) { state.brand = ""; reset(); } });
 
@@ -373,7 +382,7 @@ function catInfo() {
   return CAT_INFO.get(key);
 }
 
-function renderChips() {
+function renderChips(complete) {
   $("categoryChips").innerHTML =
     `<button class="chip ${state.cat === null && !state.sale ? "is-active" : ""}" data-cat="">Все разделы</button>` +
     (SALE_COUNT ? `<button class="chip chip--sale ${state.sale ? "is-active" : ""}" data-sale>Распродажа (${SALE_COUNT})</button>` : "") +
@@ -382,8 +391,8 @@ function renderChips() {
   const info = catInfo();
   const cars = CARS.filter(c => info.cars.has(c));
   const others = MORE_NAMES.filter(c => info.cars.has(c));
-  if (state.car && !cars.includes(state.car) && !others.includes(state.car)) { state.car = ""; state.model = ""; }
-  if (state.brand && !info.brands[state.brand]) state.brand = "";
+  if (complete && state.car && !cars.includes(state.car) && !others.includes(state.car)) { state.car = ""; state.model = ""; }
+  if (complete && state.brand && !info.brands[state.brand]) state.brand = "";
   $("carChips").hidden = !cars.length && !others.length;
   $("carChips").innerHTML = `<span class="chips__label">Машина:</span>` +
     ["", ...cars].map(c => `<button class="chip chip--small chip--car ${state.car === c ? "is-active" : ""}" data-car="${c}">${carLogo(c)}${c || "Любая"}</button>`).join("") +
@@ -391,7 +400,7 @@ function renderChips() {
       <option value="">Другая марка…</option>${others.map(c => `<option value="${c}"${state.car === c ? " selected" : ""}>${c}</option>`).join("")}</select>` : "");
   const modelCount = m => info.models[m] ?? (info.models[m] = info.items.filter(it => modelData(m).has(it.fi)).length);
   const models = state.car && MODELS[state.car] ? MODELS[state.car].filter(m => modelCount(m) > 0) : [];
-  if (state.model && !models.includes(state.model)) state.model = "";
+  if (complete && state.model && !models.includes(state.model)) state.model = "";
   $("modelRow").hidden = !models.length;
   $("modelSelect").innerHTML = `<option value="">Все модели ${state.car}</option>` +
     models.map(m => `<option value="${m}"${state.model === m ? " selected" : ""}>${m} (${modelCount(m)})</option>`).join("");
@@ -399,23 +408,47 @@ function renderChips() {
 }
 
 function render() {
-  renderChips();
+  const full = catalogStatus === "ready";
+  const complete = full || MAIN_CATS.includes(state.cat);
+  renderChips(complete);
   const list = filtered();
+  const preview = state.cat === null && !state.sale && !state.car && !state.brand && !state.query.trim();
+  const wantsOem = !list.length && oemStatus !== "ready" &&
+    state.query.split(/\s+/).some(w => /\d/.test(w) && norm(w).length >= 6);
+  const key = partKeyFromHash();
+  if (catalogStatus === "idle" && ((!complete && !preview) || wantsOem || (key && !BY_KEY.has(key)))) loadRest();
+  if (full && wantsOem && oemStatus === "idle") loadOem();
+  const oemState = wantsOem ? oemStatus : "idle";
+  const stale = catalogStatus === "stale" || oemState === "stale";
+  const failure = stale ? PRICE_CHANGED
+    : catalogStatus === "error" ? "Не удалось загрузить весь каталог."
+    : oemState === "error" ? "Не удалось загрузить оригинальные номера." : "";
+  const waiting = catalogStatus === "loading" ? "Загружаем весь каталог…"
+    : oemState === "loading" ? "Ищем по всем оригинальным номерам…" : "";
+  const total = preview && !full ? D.total ?? list.length : list.length;
   $("catalogTitle").textContent = (state.sale ? "Распродажа" : state.cat === null ? "Каталог" : PART_CATEGORIES[state.cat]) +
     (state.model ? ` для ${state.car} ${state.model}` : state.car ? ` для ${state.car}` : "");
-  // Пока вторая часть каталога в пути — честно пишем, что догружаем, и не говорим «ничего не нашлось»
-  const partial = !FULL && !(state.cat !== null && MAIN_CATS.includes(state.cat));
-  const oemWait = needOem(list); // по номеру ничего — догружаем все оригинальные номера и ищем ещё раз
-  count.textContent = list.length
-    ? `Найдено: ${list.length.toLocaleString("ru-RU")}${partial ? " · загружаем весь каталог…" : ""}`
-    : partial ? "Загружаем весь каталог…" : oemWait ? "Ищем по всем оригинальным номерам…" : "";
-  empty.hidden = list.length > 0 || partial || oemWait;
+  count.textContent = [total ? `Найдено: ${total.toLocaleString("ru-RU")}` : "", failure || waiting].filter(Boolean).join(" · ");
+  empty.hidden = !failure && (list.length > 0 || Boolean(waiting));
+  retryCatalog.hidden = !failure;
+  retryCatalog.textContent = stale ? "Обновить страницу" : "Повторить загрузку";
+  $("emptyTitle").textContent = failure ? "Результаты поиска могут быть неполными." : "Ничего не нашлось.";
   if (!empty.hidden) renderEmptyAsk();
   grid.innerHTML = list.slice(0, state.shown).map(card).join("");
-  const left = list.length - state.shown;
+  const left = total - state.shown;
   moreBtn.hidden = left <= 0;
+  moreBtn.disabled = state.shown >= list.length && !full;
   moreBtn.textContent = `Показать ещё (${left.toLocaleString("ru-RU")})`;
 }
+
+function retryLoading() {
+  if (catalogStatus === "stale" || oemStatus === "stale") { location.reload(); return; }
+  if (catalogStatus === "error") loadRest(true);
+  else loadOem(true);
+  render();
+  renderList();
+}
+retryCatalog.addEventListener("click", retryLoading);
 
 // Ничего не нашлось: кнопка MAX сама готовит сообщение с тем, что человек искал
 const emptyAsk = () => `Здравствуйте! Ищу на сайте «Амортизаторы-Пружины»: ${state.query.trim()}. Есть такое? Номер кузова моей машины: `;
@@ -514,7 +547,9 @@ suggest(searchInput, $("searchList"), q => {
   // По-русски: «кам» подсказывает Camry, «тойот» — Toyota, «каяб» — KYB
   const ru = new Set(ruGuess(q).map(norm));
   const fits = s => s.toLowerCase().startsWith(q) || ru.has(norm(s));
-  PART_CATEGORIES.forEach((c, n) => { if (c.toLowerCase().includes(q)) out.push({ group: "Раздел", label: c, count: catCount[n], cat: n }); });
+  PART_CATEGORIES.forEach((c, n) => {
+    if (c.toLowerCase().includes(q)) out.push({ group: "Раздел", label: c, count: catalogStatus === "ready" || MAIN_CATS.includes(n) ? catCount[n] : undefined, cat: n });
+  });
   brandOrder.filter(fits).slice(0, 4)
     .forEach(b => out.push({ group: "Бренд", label: b, count: brandCount[b], brand: b }));
   CARS.filter(fits).forEach(c => out.push({ group: "Марка", label: c, car: c }));
@@ -551,6 +586,7 @@ searchInput.addEventListener("input", () => {
 moreBtn.addEventListener("click", () => {
   const was = grid.children.length;
   state.shown += PAGE;
+  if (state.cat === null && catalogStatus === "idle") loadRest();
   render();
   // Уже показанные карточки не анимируем заново — появляются только новые
   [...grid.children].slice(0, was).forEach(c => { c.style.animation = "none"; });
@@ -590,13 +626,19 @@ function openPart(i) {
         <button class="btn btn--ghost" data-share>Поделиться ссылкой на товар</button>
       </div>
       <p class="ask__tip" id="askTip" hidden></p>
-      ${related(it.cat === 2 ? "С пружинами обычно берут" : "С амортизатором обычно берут", companions(it), "Опоры, пыльники и отбойники для той же машины — их удобно поменять за один раз. Подойдёт ли точно, сверим по номеру кузова.")}
-      ${related("Для этой же машины", sameCar(it), "Тот же бренд и та же машина — например, вторая сторона, чтобы поменять парой.")}
-      ${related("Аналоги других брендов", analogs(it), "Подобраны по коду кузова и месту установки. Точную совместимость сверим по телефону.")}
+      <div data-related-parts>${partRelations(it)}</div>
     </div>`;
   historyOpen(modal, "#t=" + encodeURIComponent(partKey(it)));
   if (!modal.open) modal.showModal();
   modal.scrollTop = 0;
+  if (it.fits && catalogStatus === "idle") loadRest();
+}
+
+function partRelations(it) {
+  return `
+    ${related(it.cat === 2 ? "С пружинами обычно берут" : "С амортизатором обычно берут", companions(it), "Опоры, пыльники и отбойники для той же машины — их удобно поменять за один раз. Подойдёт ли точно, сверим по номеру кузова.")}
+    ${related("Для этой же машины", sameCar(it), "Тот же бренд и та же машина — например, вторая сторона, чтобы поменять парой.")}
+    ${related("Аналоги других брендов", analogs(it), "Подобраны по коду кузова и месту установки. Точную совместимость сверим по телефону.")}`;
 }
 
 // Своя ссылка у каждого товара: бренд + артикул (не меняются при обновлении прайса)
@@ -604,11 +646,12 @@ const partKey = it => it.brand + "~" + it.article;
 const BY_KEY = new Map();
 const indexKeys = () => ITEMS.forEach(it => BY_KEY.set(partKey(it), it));
 indexKeys();
-function openFromLink() {
+function partKeyFromHash() {
   const m = location.hash.match(/^#t=(.+)/);
-  let key = "";
-  try { key = m ? decodeURIComponent(m[1]) : ""; } catch { key = ""; } // кривая ссылка — просто не открываем товар
-  const it = key && BY_KEY.get(key);
+  try { return m ? decodeURIComponent(m[1]) : ""; } catch { return ""; }
+}
+function openFromLink() {
+  const it = BY_KEY.get(partKeyFromHash());
   if (it) { openedByLink = !modal.open; openPart(it.i); openedByLink = false; }
 }
 // Окно закрыли — убираем товар из адреса страницы (и шаг из истории)
@@ -669,6 +712,7 @@ function addToList(it, q = 1) {
   saveList();
 }
 const listModal = $("listModal"), listBody = $("listBody"), listFab = $("listFab");
+const listIncomplete = () => wish.some(w => !BY_KEY.has(w.k));
 const listRows = () => wish.map(w => ({ ...w, it: BY_KEY.get(w.k) })).filter(r => r.it); // ещё не догруженные — пока не показываем
 const listTotal = () => {
   const rows = listRows();
@@ -694,9 +738,13 @@ function renderList() {
     listBody.innerHTML = `<h2>Список запроса</h2>${goneNote()}<p class="list__empty">Список пуст. Откройте товар и нажмите «Добавить в список запроса».</p>`;
     return;
   }
+  const pending = listIncomplete();
+  const failed = catalogStatus === "error" || catalogStatus === "stale";
   listBody.innerHTML = `
     <h2>Список запроса</h2>${goneNote()}
-    <p class="related__hint">Отправьте список в MAX или по СМС — проверим наличие и ответим.</p>
+    <p class="related__hint" role="status">${pending
+      ? failed ? "Не удалось загрузить все позиции списка." : "Загружаем сохранённые позиции…"
+      : "Отправьте список в MAX или по СМС — проверим наличие и ответим."}</p>
     <div class="list">${listRows().map(r => `
       <div class="list__row">
         <button class="list__name" data-open-part="${r.it.i}"><b>${escapeHtml([r.it.brand, displayArticle(r.it)].filter(Boolean).join(" "))}</b>
@@ -708,11 +756,12 @@ function renderList() {
         <button class="list__del" data-del="${escapeHtml(r.k)}" aria-label="Убрать из списка">×</button>
       </div>`).join("")}
     </div>
-    <p class="list__total">Итого: <b>${listTotal()}</b></p>
+    ${pending ? "" : `<p class="list__total">Итого: <b>${listTotal()}</b></p>`}
     <div class="ask">
-      ${MAX_LINK ? `<button class="btn btn--max btn--big" data-list-max>Отправить список в MAX</button>` : ""}
-      <a class="btn btn--ghost" href="sms:${SMS_NUMBER}?&body=${encodeURIComponent(listText())}">Отправить по СМС</a>
-      <button class="btn btn--ghost" data-list-copy>Скопировать список</button>
+      ${pending ? failed ? `<button class="btn btn--ghost" data-list-retry>${catalogStatus === "stale" ? "Обновить страницу" : "Повторить загрузку"}</button>` : "" : `
+        ${MAX_LINK ? `<button class="btn btn--max btn--big" data-list-max>Отправить список в MAX</button>` : ""}
+        <a class="btn btn--ghost" href="sms:${SMS_NUMBER}?&body=${encodeURIComponent(listText())}">Отправить по СМС</a>
+        <button class="btn btn--ghost" data-list-copy>Скопировать список</button>`}
       <a class="btn btn--call" href="${PHONE_LINK}">Позвонить: ${PHONE_TEXT}</a>
       <button class="btn btn--ghost list__clear" data-list-clear>Очистить список</button>
     </div>
@@ -722,6 +771,7 @@ function openList() {
   if (modal.open) { historyHandOver(modal, listModal); closeDialog(modal); }
   listModal.showModal();
   historyOpen(listModal, location.pathname + location.search);
+  if (listIncomplete() && catalogStatus === "idle") loadRest();
   renderList();
 }
 listFab.addEventListener("click", openList);
@@ -732,7 +782,8 @@ listModal.addEventListener("click", async e => {
   const t = e.target.closest("button");
   if (!t) return;
   const find = k => wish.find(w => w.k === k);
-  if (t.dataset.plus) { find(t.dataset.plus).q++; saveList(); }
+  if ("listRetry" in t.dataset) retryLoading();
+  else if (t.dataset.plus) { find(t.dataset.plus).q++; saveList(); }
   else if (t.dataset.minus) { const w = find(t.dataset.minus); if (w.q > 1) { w.q--; saveList(); } }
   else if (t.dataset.del) { wish = wish.filter(w => w.k !== t.dataset.del); saveList(); }
   else if (t.dataset.openPart) { historyHandOver(listModal, modal); closeDialog(listModal); openPart(Number(t.dataset.openPart)); }
@@ -895,7 +946,11 @@ if (!params.has("razdel") && !params.has("marka")) {
 
 render();
 openFromLink();
-window.addEventListener("hashchange", openFromLink);
+window.addEventListener("hashchange", () => {
+  const key = partKeyFromHash();
+  if (catalogStatus === "idle" && key && !BY_KEY.has(key)) render();
+  else openFromLink();
+});
 
 // «Сейчас открыто / закрыто» — по времени Находки (UTC+10). Мама работает каждый день, без выходных (13.11.2026).
 const HOURS = { open: 10, close: 15, days: [0, 1, 2, 3, 4, 5, 6] };
@@ -916,59 +971,82 @@ function showOpenStatus() {
 showOpenStatus();
 setInterval(showOpenStatus, 60 * 1000);
 
-// Вторая часть каталога: догружаем после показа страницы, потом всё пересчитываем и перерисовываем
-window.addPartsChunk = chunk => {
-  // Части от разных обновлений прайса (браузер помнит старую первую часть) склеивать нельзя —
-  // один раз перезагружаем страницу, чтобы обе части пришли свежими
-  if (chunk.v && chunk.v !== D.v) {
-    let again = false;
-    try { again = sessionStorage.getItem("ap-reload") === chunk.v; sessionStorage.setItem("ap-reload", chunk.v); } catch { again = true; }
-    if (!again) { location.reload(); return; }
-    count.textContent = "Каталог обновился — обновите страницу, чтобы увидеть все товары.";
+function readCatalogFile(file, callback, retry) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    const query = new URLSearchParams({ v: D.v || "" });
+    if (retry) query.set("retry", Date.now());
+    script.src = `data/${file}.js?${query}`;
+    let data;
+    window[callback] = value => { data = value; };
+    const cleanup = () => { delete window[callback]; script.remove(); };
+    script.onload = () => {
+      cleanup();
+      if (data) resolve(data);
+      else reject(new Error("Файл каталога не передал данные."));
+    };
+    script.onerror = () => {
+      cleanup();
+      reject(new Error("Не удалось загрузить файл каталога."));
+    };
+    document.body.append(script);
+  });
+}
+
+async function loadRest(retry = false) {
+  if (catalogStatus !== "idle" && !(retry && catalogStatus === "error")) return;
+  catalogStatus = "loading";
+  const expected = D.chunks ?? 1;
+  try {
+    // Части используют общий порядок словарей. До полной загрузки работаем с первой частью.
+    while (pendingParts.length < expected) {
+      const i = pendingParts.length + 1;
+      const chunk = await readCatalogFile(`parts-${i + 1}`, "addPartsChunk", retry);
+      if (chunk.v && chunk.v !== D.v) throw new Error(PRICE_CHANGED);
+      if ((chunk.i ?? 1) !== i || (chunk.of ?? 1) !== expected ||
+          ![chunk.n, chunk.f, chunk.p].every(Array.isArray)) throw new Error("Неверная часть каталога.");
+      pendingParts.push(chunk);
+      retry = false;
+    }
+    if (D.total != null && D.p.length + pendingParts.reduce((total, chunk) => total + chunk.p.length, 0) !== D.total) {
+      pendingParts.length = 0;
+      throw new Error("Количество товаров не совпадает с прайсом.");
+    }
+  } catch (error) {
+    catalogStatus = error.message === PRICE_CHANGED ? "stale" : "error";
+    render();
+    renderList();
     return;
   }
-  // Остальные разделы приходят несколькими файлами (М32): между ними браузер успевает отвечать на нажатия
-  const last = !chunk.of || chunk.i >= chunk.of;
-  addParts(chunk.n, chunk.f, chunk.p, last);
-  if (!last) { setTimeout(() => loadPart(chunk.i + 2), 0); return; }
-  FULL = true;
+  pendingParts.forEach((chunk, i) => addParts(chunk.n, chunk.f, chunk.p, i === expected - 1));
+  pendingParts.length = 0;
+  catalogStatus = "ready";
   MODEL_FITS = {}; MODEL_COUNT = {}; CAT_INFO.clear();
   catCount = PART_CATEGORIES.map((_, n) => ITEMS.filter(it => it.cat === n).length);
   countBrands(); indexKeys();
   const was = wish.length;
   wish = wish.filter(w => BY_KEY.has(w.k)); listGone = was - wish.length; saveList(); // теперь ясно, каких товаров из списка больше нет
   render();
+  if (document.activeElement === brandInput) showBrandSuggestions();
   [...grid.children].forEach(c => { c.style.animation = "none"; }); // без повторной анимации уже видимых карточек
-  if (!modal.open) openFromLink();
-};
-function loadPart(n) {
-  const s = document.createElement("script");
-  s.src = `data/parts-${n}.js?v=${D.v || ""}`;
-  s.onerror = () => { count.textContent = "Не удалось загрузить весь каталог — обновите страницу."; };
-  document.body.append(s);
+  if (modal.open) modalBody.querySelector("[data-related-parts]").innerHTML = partRelations(byIndex(currentPart));
+  else if (!listModal.open) openFromLink();
 }
-loadPart(2);
 
 // Дополнительные оригинальные номера (М19): грузим, только если поиск по номеру ничего не нашёл
-
-window.addOemNumbers = data => {
-  if (data.v !== D.v) { OEM = 2; render(); return; }
-  const byI = new Map(ITEMS.map(it => [it.i, it]));
-  Object.entries(data.m).forEach(([k, codes]) => { const it = byI.get(+k); if (it) it.extraL += " " + low(codes); });
-  OEM = 2;
-  render();
-};
-function needOem(list) {
-  // Только если в запросе есть слово, похожее на номер детали: от 6 знаков и с цифрой (Н3)
-  if (list.length || !FULL || OEM === 2 || !state.query.split(/\s+/).some(w => /\d/.test(w) && norm(w).length >= 6)) return false;
-  if (OEM === 0) {
-    OEM = 1;
-    const s = document.createElement("script");
-    s.src = `data/oem.js?v=${D.v || ""}`;
-    s.onerror = () => { OEM = 2; render(); };
-    document.body.append(s);
+async function loadOem(retry = false) {
+  if (oemStatus !== "idle" && !(retry && oemStatus === "error")) return;
+  oemStatus = "loading";
+  try {
+    const data = await readCatalogFile("oem", "addOemNumbers", retry);
+    if (data.v !== D.v) throw new Error(PRICE_CHANGED);
+    const byI = new Map(ITEMS.map(it => [it.i, it]));
+    Object.entries(data.m).forEach(([k, codes]) => { const it = byI.get(+k); if (it) it.extraL += " " + low(codes); });
+    oemStatus = "ready";
+  } catch (error) {
+    oemStatus = error.message === PRICE_CHANGED ? "stale" : "error";
   }
-  return true;
+  render();
 }
 
 // Шапка с анимацией белая только над светлым каталогом; над тёмным верхом и тёмным низом — снова тёмная
