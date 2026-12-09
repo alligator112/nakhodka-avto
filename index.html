@@ -48,7 +48,7 @@
   }
   </script>
 
-  <link rel="stylesheet" href="styles.css?v=20261122r4">
+  <link rel="stylesheet" href="styles.css?v=20261209b">
 </head>
 <body>
 
@@ -89,8 +89,24 @@
         <a class="btn btn--accent" href="tel:+79147036933">Позвонить</a>
         <a class="btn btn--max" data-max href="#" target="_blank" rel="noopener" hidden>Написать в MAX</a>
         <span class="open-status" data-open-status hidden></span>
-        <a class="hero__podbor" href="#podbor">Не знаете артикул? Подберём по номеру кузова →</a>
       </div>
+      <details class="body-request" id="body-request">
+        <summary>Проверить по номеру кузова</summary>
+        <form class="body-request__form" id="bodyRequestForm">
+          <div class="body-request__fields">
+            <label>Номер кузова<input name="body" required maxlength="32" pattern=".*\S.*" placeholder="Например, ZRE152-1234567" autocapitalize="characters" spellcheck="false"></label>
+            <label>Какая деталь нужна<input name="part" required maxlength="140" pattern=".*\S.*" placeholder="Например, амортизатор"></label>
+            <label>Ось<select name="axle"><option value="">Уточнить</option><option>Передняя</option><option>Задняя</option></select></label>
+            <label>Сторона<select name="side"><option value="">Уточнить</option><option>Левая</option><option>Правая</option><option>Обе стороны</option></select></label>
+          </div>
+          <label class="body-request__list" id="bodyRequestList" hidden><input name="includeList" type="checkbox"> Добавить артикулы из списка запроса</label>
+          <div class="body-request__actions">
+            <button class="btn btn--max" type="submit" hidden>Подготовить запрос в MAX</button>
+            <a href="#podbor">Где найти номер кузова</a>
+          </div>
+          <p class="body-request__status" id="bodyRequestStatus" role="status"></p>
+        </form>
+      </details>
       <div class="tiles" id="tiles"></div>
     </div>
   </section>
@@ -148,9 +164,8 @@
         </ol>
       </div>
       <div class="request__actions">
-        <button class="btn btn--max btn--big" type="button" data-podbor hidden>Написать в MAX</button>
+        <a class="btn btn--max btn--big" href="#body-request">Заполнить запрос</a>
         <a class="btn btn--accent btn--big" href="tel:+79147036933">Позвонить</a>
-        <p class="ask__tip" id="podborTip" hidden></p>
       </div>
     </div>
   </section>
@@ -374,7 +389,7 @@
 
   <script src="data/parts-1.js?v=202611281444"></script>
   <script src="ru-search.js?v=20261117a"></script>
-  <script src="script.js?v=20261209a"></script>
+  <script src="script.js?v=20261209b"></script>
   <script src="metrika.js?v=20261115a"></script>
 </body>
 </html>

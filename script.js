@@ -68,20 +68,6 @@ function historyHandOver(from, to) {
 function closeDialog(dlg) { if (dlg.open) dlg.close(); historyClose(dlg); }
 addEventListener("popstate", () => document.querySelectorAll("dialog[open]").forEach(d => { delete d.dataset.back; closeDialog(d); }));
 
-// «Подберём по номеру кузова»: копируем заготовку сообщения и открываем MAX
-const PODBOR_TEXT = "Здравствуйте! Подберите, пожалуйста: ___ (например, передние амортизаторы). Номер кузова: ___";
-document.querySelectorAll("[data-podbor]").forEach(btn => {
-  if (!MAX_LINK) return;
-  btn.hidden = false;
-  btn.addEventListener("click", async () => {
-    const tip = document.getElementById("podborTip");
-    tip.textContent = await openMaxWith(PODBOR_TEXT)
-      ? "Заготовка сообщения скопирована — вставьте её в чат MAX и допишите."
-      : "Напишите в MAX: " + PODBOR_TEXT;
-    tip.hidden = false;
-  });
-});
-
 // Данные из прайсов: словари + строки [раздел, бренд#, артикул, название#, сторона#, применимость#, цена, распродажа, номера]
 // Главные разделы приходят сразу, остальные части каталога загружаются по запросу.
 // Бренды и стороны приходят целиком в первой части, названия и применимость — дополняются из следующих.
@@ -714,6 +700,39 @@ function addToList(it, q = 1) {
 const listModal = $("listModal"), listBody = $("listBody"), listFab = $("listFab");
 const listIncomplete = () => wish.some(w => !BY_KEY.has(w.k));
 const listRows = () => wish.map(w => ({ ...w, it: BY_KEY.get(w.k) })).filter(r => r.it); // ещё не догруженные — пока не показываем
+const bodyRequest = $("body-request"), bodyRequestForm = $("bodyRequestForm"), bodyRequestStatus = $("bodyRequestStatus");
+const includeList = bodyRequestForm.elements.includeList;
+if (location.hash === "#body-request") bodyRequest.open = true;
+window.addEventListener("hashchange", () => { if (location.hash === "#body-request") bodyRequest.open = true; });
+bodyRequestForm.querySelector("[type=submit]").hidden = !MAX_LINK;
+includeList.addEventListener("change", () => {
+  if (includeList.checked && listIncomplete() && catalogStatus === "idle") loadRest();
+});
+bodyRequestForm.addEventListener("input", () => { bodyRequestStatus.textContent = ""; });
+bodyRequestForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!MAX_LINK) return;
+  const { body, part, axle, side } = bodyRequestForm.elements;
+  if (includeList.checked && listIncomplete()) {
+    bodyRequestStatus.textContent = catalogStatus === "loading"
+      ? "Дождитесь загрузки списка или снимите отметку, чтобы продолжить."
+      : "Откройте список запроса, чтобы повторить загрузку, или снимите отметку.";
+    return;
+  }
+  const articles = includeList.checked ? listRows().map(({ it, q }) =>
+    [it.brand, displayArticle(it), `× ${q}`].filter(Boolean).join(" ")) : [];
+  const message = [
+    "Здравствуйте! Помогите, пожалуйста, подобрать запчасти.",
+    "Номер кузова: " + body.value.trim().toUpperCase(),
+    "Деталь: " + part.value.trim(),
+    axle.value && "Ось: " + axle.value.toLowerCase(),
+    side.value && "Сторона: " + side.value.toLowerCase(),
+    articles.length && "Артикулы из списка: " + articles.join(", "),
+  ].filter(Boolean).join("\n");
+  bodyRequestStatus.textContent = await openMaxWith(message)
+    ? "Запрос скопирован. Вставьте его в чат MAX и отправьте."
+    : "Скопируйте текст и вставьте его в чат MAX.\n\n" + message;
+});
 const listTotal = () => {
   const rows = listRows();
   if (!rows.some(r => r.it.price == null)) return money(rows.reduce((s, r) => s + r.it.price * r.q, 0));
@@ -731,6 +750,8 @@ const goneNote = () => listGone
   : "";
 function renderList() {
   const n = wish.reduce((s, w) => s + w.q, 0);
+  $("bodyRequestList").hidden = !wish.length;
+  if (!wish.length) includeList.checked = false;
   listFab.hidden = !wish.length;
   $("listCount").textContent = n;
   if (!listModal.open) return;
