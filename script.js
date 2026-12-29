@@ -355,6 +355,7 @@ function matchingFit(it, pattern) {
 
 function card(it, pattern) {
   const photo = it.stock?.photo;
+  const productHref = (window.TOVAR_LINKS || {})[it.brand + "~" + it.article];
   return `
   <article class="card part" data-i="${it.i}" tabindex="0">
     <div class="part__top">
@@ -366,6 +367,7 @@ function card(it, pattern) {
     ${it.fits ? `<p class="part__fits">${escapeHtml(matchingFit(it, pattern) || it.fits)}</p>` : ""}
     <div class="part__badges">${stockBadge(it)}${it.sale ? '<span class="badge badge--sale">Распродажа</span>' : ""}</div>
     <div class="card__price">${priceLabel(it.price)}</div>
+    ${productHref ? `<a class="part__ask" style="text-decoration:none" href="${escapeHtml(productHref)}">Подробнее о товаре</a>` : ""}
     ${MAX_LINK ? `<button type="button" class="part__ask" data-ask="${it.i}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3C7 3 3 6.6 3 11c0 2.4 1.2 4.6 3.1 6L5 21l4.3-2.3c.9.2 1.8.3 2.7.3 5 0 9-3.6 9-8s-4-8-9-8z"/></svg>${it.stock ? (it.price == null ? "Уточнить цену в MAX" : "Спросить в MAX") : "Уточнить в MAX"}</button>` : ""}
   </article>`;
 }
@@ -988,6 +990,7 @@ modalBody.addEventListener("click", async e => {
   if (!tip.hidden && e.target.closest("[data-copy], [data-share], [data-list-two], [data-list-pair]")) tip.scrollIntoView({block:"nearest"});
 });
 grid.addEventListener("click", async e => {
+  if (e.target.closest("a")) return;
   const ask = e.target.closest("[data-ask]");
   if (ask) {
     const it = byIndex(Number(ask.dataset.ask));
