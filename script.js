@@ -206,6 +206,9 @@ function rememberCar() {
 const $ = id => document.getElementById(id);
 const grid = $("productGrid"), count = $("catalogCount"), empty = $("emptyState"), moreBtn = $("moreBtn");
 const retryCatalog = $("retryCatalog");
+const wideCatalog = matchMedia("(min-width: 901px)");
+$("filterPanel").open = wideCatalog.matches;
+wideCatalog.addEventListener("change", event => { $("filterPanel").open = event.matches; });
 const searchInput = $("searchInput"), brandInput = $("brandInput");
 // Итоговые цифры всего каталога приходят в первой части — показываем их сразу
 const SALE_COUNT = D.sale ?? ITEMS.filter(it => it.sale).length;
@@ -299,17 +302,19 @@ const SHOCK_CATS = [0, 1];
 const SHOCK_NEAR = [3, 4];
 const shockOk = (it, many) => SHOCK_CATS.includes(it.cat) || (many && SHOCK_NEAR.includes(it.cat) && /стойк|амортиз/.test(NAME_L[it.ni]));
 
-function filtered() {
+function filtered(ignoreFilters = false) {
   const terms = searchTerms(state.query) // русские названия машин и брендов — ru-search.js
     .map(alts => ({ shock: alts.some(w => SHOCK.test(w)), alts: alts.map(altOf) }));
   const compact = norm(state.query);
-  const modelSet = state.model ? modelData(state.model) : null;
+  const modelSet = !ignoreFilters && state.model ? modelData(state.model) : null;
   const list = ITEMS.filter(it => {
-    if (state.cat !== null && it.cat !== state.cat) return false;
-    if (state.sale && !it.sale) return false;
-    if (modelSet) { if (!modelSet.has(it.fi)) return false; }
-    else if (state.car && !it.cars.includes(state.car)) return false;
-    if (state.brand && it.brand !== state.brand) return false;
+    if (!ignoreFilters) {
+      if (state.cat !== null && it.cat !== state.cat) return false;
+      if (state.sale && !it.sale) return false;
+      if (modelSet) { if (!modelSet.has(it.fi)) return false; }
+      else if (state.car && !it.cars.includes(state.car)) return false;
+      if (state.brand && it.brand !== state.brand) return false;
+    }
     if (!terms.length) return true;
     return terms.every(t => (t.shock && shockOk(it, terms.length > 1)) || t.alts.some(a => hasWord(it, a))) ||
       (compact.length >= 3 && (it.art.includes(compact) || it.extraL.includes(compact)));
@@ -335,10 +340,20 @@ const displayArticle = it => it.stock ? it.stock.article : it.article;
 const stockBadge = it => it.repl
   ? `<span class="badge badge--repl">Заменён на ${escapeHtml(it.repl)}</span>`
   : `<span class="badge">${stockLabel(it)}</span>`;
-// В карточке эти же слова стоят на кнопке в MAX, поэтому отдельная плашка нужна только у заменённых номеров
-const cardBadge = it => it.stock || it.repl || !MAX_LINK ? stockBadge(it) : "";
+// Вычисляем модель один раз для всей выдачи, в том числе при «Показать ещё».
+function fitPattern() {
+  if (!state.query && !state.model) return null;
+  const words = searchTerms(state.query).flat();
+  const model = state.model || ALL_MODELS.find(x => words.includes(x.model.toLowerCase()))?.model;
+  return model ? modelRe(model) : null;
+}
+function matchingFit(it, pattern) {
+  if (!it.fits || !pattern) return "";
+  // Объёмы двигателей часто перечислены через запятую внутри одной модели.
+  return it.fits.split(/;|,(?=\s*[A-Za-zА-Яа-я])/).find(f => pattern.test(f.toUpperCase()))?.trim() || "";
+}
 
-function card(it) {
+function card(it, pattern) {
   const photo = it.stock?.photo;
   return `
   <article class="card part" data-i="${it.i}" tabindex="0">
@@ -348,10 +363,10 @@ function card(it) {
     </div>
     ${displayArticle(it) ? `<div class="part__article">${escapeHtml(displayArticle(it))}</div>` : ""}
     <h3 class="card__name">${escapeHtml(it.name)}${it.side ? ` <span class="part__side">${escapeHtml(it.side)}</span>` : ""}</h3>
-    ${it.fits ? `<p class="part__fits">${escapeHtml(it.fits)}</p>` : ""}
-    <div class="part__badges">${cardBadge(it)}${it.sale ? '<span class="badge badge--sale">Распродажа</span>' : ""}</div>
+    ${it.fits ? `<p class="part__fits">${escapeHtml(matchingFit(it, pattern) || it.fits)}</p>` : ""}
+    <div class="part__badges">${stockBadge(it)}${it.sale ? '<span class="badge badge--sale">Распродажа</span>' : ""}</div>
     <div class="card__price">${priceLabel(it.price)}</div>
-    ${MAX_LINK ? `<button type="button" class="part__ask" data-ask="${it.i}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3C7 3 3 6.6 3 11c0 2.4 1.2 4.6 3.1 6L5 21l4.3-2.3c.9.2 1.8.3 2.7.3 5 0 9-3.6 9-8s-4-8-9-8z"/></svg>${it.stock ? (it.price == null ? "Уточнить цену в MAX" : "Спросить в MAX") : STOCK_TEXT}</button>` : ""}
+    ${MAX_LINK ? `<button type="button" class="part__ask" data-ask="${it.i}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3C7 3 3 6.6 3 11c0 2.4 1.2 4.6 3.1 6L5 21l4.3-2.3c.9.2 1.8.3 2.7.3 5 0 9-3.6 9-8s-4-8-9-8z"/></svg>${it.stock ? (it.price == null ? "Уточнить цену в MAX" : "Спросить в MAX") : "Уточнить в MAX"}</button>` : ""}
   </article>`;
 }
 
@@ -398,11 +413,15 @@ function render() {
   const complete = full || MAIN_CATS.includes(state.cat);
   renderChips(complete);
   const list = filtered();
+  const filters = [state.sale && "Распродажа", PART_CATEGORIES[state.cat], state.car, state.model, state.brand].filter(Boolean);
+  $("filterSummary").hidden = !filters.length;
+  $("filterSummary").querySelector("span").textContent = filters.join(" · ");
+  const needsAlternatives = !list.length && state.query.trim() !== "" && filters.length > 0;
   const preview = state.cat === null && !state.sale && !state.car && !state.brand && !state.query.trim();
   const wantsOem = !list.length && oemStatus !== "ready" &&
     state.query.split(/\s+/).some(w => /\d/.test(w) && norm(w).length >= 6);
   const key = partKeyFromHash();
-  if (catalogStatus === "idle" && ((!complete && !preview) || wantsOem || (key && !BY_KEY.has(key)))) loadRest();
+  if (catalogStatus === "idle" && (needsAlternatives || (!complete && !preview) || wantsOem || (key && !BY_KEY.has(key)))) loadRest();
   if (full && wantsOem && oemStatus === "idle") loadOem();
   const oemState = wantsOem ? oemStatus : "idle";
   const stale = catalogStatus === "stale" || oemState === "stale";
@@ -412,7 +431,7 @@ function render() {
   const waiting = catalogStatus === "loading" ? "Загружаем весь каталог…"
     : oemState === "loading" ? "Ищем по всем оригинальным номерам…" : "";
   const total = preview && !full ? D.total ?? list.length : list.length;
-  $("catalogTitle").textContent = (state.sale ? "Распродажа" : state.cat === null ? "Каталог" : PART_CATEGORIES[state.cat]) +
+  $("catalogTitle").textContent = (state.sale ? "Распродажа" : state.cat === null ? (state.query.trim() ? "Результаты поиска" : "Все запчасти") : PART_CATEGORIES[state.cat]) +
     (state.model ? ` для ${state.car} ${state.model}` : state.car ? ` для ${state.car}` : "");
   count.textContent = [total ? `Найдено: ${total.toLocaleString("ru-RU")}` : "", failure || waiting].filter(Boolean).join(" · ");
   empty.hidden = !failure && (list.length > 0 || Boolean(waiting));
@@ -420,7 +439,17 @@ function render() {
   retryCatalog.textContent = stale ? "Обновить страницу" : "Повторить загрузку";
   $("emptyTitle").textContent = failure ? "Результаты поиска могут быть неполными." : "Ничего не нашлось.";
   if (!empty.hidden) renderEmptyAsk();
-  grid.innerHTML = list.slice(0, state.shown).map(card).join("");
+  const alternatives = needsAlternatives && full && !waiting && !failure ? filtered(true) : [];
+  $("otherResults").hidden = !alternatives.length;
+  if (alternatives.length) count.textContent = "В выбранных фильтрах нет совпадений";
+  if (alternatives.length) {
+    empty.hidden = true;
+    $("otherMessage").textContent = `По запросу «${state.query.trim()}» во всём каталоге найдено ${alternatives.length.toLocaleString("ru-RU")} ${posWord(alternatives.length)}.`;
+    $("showAll").textContent = "Показать все " + alternatives.length.toLocaleString("ru-RU");
+  }
+  const visible = alternatives.length ? alternatives.slice(0, 3) : list.slice(0, state.shown);
+  const pattern = fitPattern();
+  grid.innerHTML = visible.map(it => card(it, pattern)).join("");
   const left = total - state.shown;
   moreBtn.hidden = left <= 0;
   moreBtn.disabled = state.shown >= list.length && !full;
@@ -453,7 +482,15 @@ $("emptyMax").addEventListener("click", async () => {
 });
 
 const reset = () => { state.shown = PAGE; render(); };
-const toCatalog = () => $("catalog").scrollIntoView({ behavior: "smooth" });
+const toCatalog = () => $("catalog").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+function clearFilters() {
+  Object.assign(state, { cat: null, sale: false, car: "", model: "", brand: "" });
+  rememberCar();
+  reset();
+  toCatalog();
+}
+$("showAll").addEventListener("click", clearFilters);
+$("clearFilters").addEventListener("click", clearFilters);
 
 // Плитки разделов на первом экране
 let catCount = PART_CATEGORIES.map((_, n) => ITEMS.filter(it => it.cat === n).length);
@@ -478,14 +515,14 @@ const tile = n => `
     <span>${escapeHtml(PART_CATEGORIES[n])}</span>
   </button>`;
 $("tiles").innerHTML = `
-  <p class="tiles__label">Наша специализация</p>
+  <h2 class="tiles__label">Наша специализация</h2>
   <div class="tiles__main">${MAIN_CATS.map(n => `
     <button class="tile tile--main" data-cat="${n}">
       <span class="tile__thumb${n === 2 ? " tile__thumb--photo" : ""}"><img src="images/cat/${String(n).padStart(2, "0")}.webp" alt="${escapeHtml(PART_CATEGORIES[n])}" width="520" height="520"></span>
       <span class="tile--main__text">
         <span class="tile--main__title">${escapeHtml(PART_CATEGORIES[n])}</span>
         <span class="tile--main__brands">${escapeHtml(topBrands(n))}</span>
-        <span class="tile--main__count">${catCount[n].toLocaleString("ru-RU")} шт. →</span>
+        <span class="tile--main__count">${catCount[n].toLocaleString("ru-RU")} ${posWord(catCount[n])} →</span>
       </span>
     </button>`).join("")}</div>
   <p class="tiles__label tiles__label--other">Другие запчасти</p>
@@ -493,6 +530,9 @@ $("tiles").innerHTML = `
 $("tiles").addEventListener("click", e => {
   const t = e.target.closest(".tile");
   if (!t) return;
+  setQuery("");
+  $("filterPanel").open = true;
+  state.brand = "";
   state.cat = Number(t.dataset.cat);
   state.sale = false;
   reset();
@@ -548,27 +588,40 @@ suggest(searchInput, $("searchList"), q => {
   Object.assign(state, { cat: null, car: "", model: "", brand: "", sale: false });
   if (it.cat != null) state.cat = it.cat;
   if (it.brand) state.brand = it.brand;
-  if (it.car) { state.car = it.car; state.model = it.model || ""; rememberCar(); }
-  state.query = "";
-  searchInput.value = "";
+  if (it.car) { state.car = it.car; state.model = it.model || ""; }
+  rememberCar();
+  setQuery("");
   searchInput.blur();
   reset();
   toCatalog();
 });
 
-$("searchForm").addEventListener("submit", e => {
-  e.preventDefault();
-  clearTimeout(typing);
-  state.query = searchInput.value;
-  searchInput.blur(); // спрятать клавиатуру телефона, чтобы она не закрывала результаты
-  reset();
-  toCatalog();
-});
 let typing;
-searchInput.addEventListener("input", () => {
+function setQuery(value) {
   clearTimeout(typing);
-  typing = setTimeout(() => { state.query = searchInput.value; reset(); }, 250);
-});
+  searchInput.value = $("resultsQuery").value = state.query = value;
+  $("searchList").hidden = true;
+}
+for (const input of [searchInput, $("resultsQuery")]) {
+  input.form.addEventListener("submit", e => {
+    e.preventDefault();
+    setQuery(input.value);
+    if (!wideCatalog.matches) $("filterPanel").open = false;
+    input.blur();
+    reset();
+    toCatalog();
+  });
+  input.addEventListener("input", () => {
+    clearTimeout(typing);
+    const other = input === searchInput ? $("resultsQuery") : searchInput;
+    other.value = input.value;
+    typing = setTimeout(() => { state.query = input.value; reset(); }, 250);
+  });
+}
+document.querySelectorAll("[data-example]").forEach(button => button.addEventListener("click", () => {
+  setQuery(button.textContent);
+  $("searchForm").requestSubmit();
+}));
 moreBtn.addEventListener("click", () => {
   const was = grid.children.length;
   state.shown += PAGE;
@@ -586,32 +639,37 @@ function openPart(i) {
   const it = byIndex(i);
   if (!it) return;
   currentPart = i;
+  const match = matchingFit(it, fitPattern());
   const rows = [
-    ["Раздел", PART_CATEGORIES[it.cat]],
-    ["Бренд", it.brand],
-    ["Артикул", displayArticle(it)],
-    ["Установка", it.side],
-    ["Подходит", it.fits],
+    ["Раздел", PART_CATEGORIES[it.cat]], ["Бренд", it.brand], ["Артикул", displayArticle(it)],
+    ["Установка", it.side], ["Подходит", it.fits],
     ["Номера замен", it.extra.split(" ").filter(Boolean).join(", ")],
   ].filter(([, v]) => v);
   modalBody.innerHTML = `
-    ${it.stock?.photo ? `<div class="modal__img modal__img--product"><img src="${escapeHtml(it.stock.photo)}" alt="${escapeHtml(it.name)}"></div>` : it.cat === 16 ? "" : `<div class="modal__img modal__img--icon">${ICONS[it.cat]}</div>`}
     <div class="modal__body">
-      <h2>${escapeHtml(it.name)}</h2>
-      <table class="specs">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${escapeHtml(v)}</td></tr>`).join("")}</table>
+      <div class="part-code">${escapeHtml([it.brand, displayArticle(it)].filter(Boolean).join(" · "))}</div>
+      <h2>${escapeHtml([it.name, it.side].filter(Boolean).join(" "))}</h2>
       <div class="modal__price">${priceLabel(it.price)}${it.sale ? ' <span class="badge badge--sale">Распродажа</span>' : ""}</div>
       <p class="modal__note">${stockBadge(it)} ${it.stock ? `<a href="${escapeHtml(it.stock.url)}" target="_blank" rel="noopener">Объявление на Фарпосте</a>` : it.repl ? `Номер снят, вместо него — ${escapeHtml(it.repl)}. Уточним наличие нового.` : `Цена по прайсу от ${PARTS_UPDATED}.`}</p>
-      <p class="modal__hint">Перед заказом пришлите полный номер кузова — проверим, что деталь подойдёт. Отправляем по России, до ТК — 300 ₽.</p>
-      ${pairBlock(it)}
       <div class="ask">
+        ${MAX_LINK ? `<button class="btn btn--accent" data-ask-max>Проверить по кузову в MAX</button>` : ""}
         <button class="btn btn--list${inList(it) ? " is-added" : ""}" data-list>${listBtnText(it)}</button>
+      </div>
+      <p class="ask__tip" id="askTip" hidden></p>
+      ${match ? `<p class="model-match">В описании есть <b>${escapeHtml(match.trim())}</b></p>` : ""}
+      <p class="modal__hint">Для проверки совместимости пришлите полный номер кузова.</p>
+      ${it.stock?.photo ? `<div class="modal__img modal__img--product"><img src="${escapeHtml(it.stock.photo)}" alt="${escapeHtml(it.name)}"></div>` : ""}
+      <details class="compatibility"><summary>Характеристики, модели и замены</summary>
+        <table class="specs">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${escapeHtml(v)}</td></tr>`).join("")}</table>
+      </details>
+      ${pairBlock(it)}
+      <p>Отправляем по России, до ТК — 300 ₽.</p>
+      <div class="ask">
         <a class="btn btn--call btn--big" href="${PHONE_LINK}">Позвонить: ${PHONE_TEXT}</a>
-        ${MAX_LINK ? `<button class="btn btn--max" data-ask-max>Спросить в MAX</button>` : ""}
         <a class="btn btn--ghost" href="sms:${SMS_NUMBER}?&body=${encodeURIComponent(askText(it))}">Спросить по СМС</a>
         ${displayArticle(it) ? `<button class="btn btn--ghost" data-copy>Скопировать артикул</button>` : ""}
         <button class="btn btn--ghost" data-share>Поделиться ссылкой на товар</button>
       </div>
-      <p class="ask__tip" id="askTip" hidden></p>
       <div data-related-parts>${partRelations(it)}</div>
     </div>`;
   historyOpen(modal, "#t=" + encodeURIComponent(partKey(it)));
@@ -890,7 +948,7 @@ modalBody.addEventListener("click", async e => {
   if (e.target.closest("[data-list]")) {
     if (inList(it)) { openList(); return; }
     addToList(it);
-    added("Добавлено в список. Кнопка «Список» — внизу экрана.");
+    added("Добавлено в список. Список доступен в шапке сайта.");
   }
   const pairBtn = e.target.closest("[data-list-pair]");
   if (pairBtn) {
@@ -927,20 +985,29 @@ modalBody.addEventListener("click", async e => {
     tip.textContent = await openMaxWith(askText(it)) ? "Текст вопроса скопирован — вставьте его в чат MAX." : askText(it);
     tip.hidden = false;
   }
+  if (!tip.hidden && e.target.closest("[data-copy], [data-share], [data-list-two], [data-list-pair]")) tip.scrollIntoView({block:"nearest"});
 });
 grid.addEventListener("click", async e => {
   const ask = e.target.closest("[data-ask]");
   if (ask) {
     const it = byIndex(Number(ask.dataset.ask));
-    if (await openMaxWith(askText(it))) ask.textContent = "Текст скопирован — вставьте в MAX"; // без буфера — просто открылся MAX
+    const message = askText(it);
+    const copied = await openMaxWith(message);
+    const tip = document.createElement("p");
+    tip.className = "ask__tip";
+    tip.setAttribute("role", "status");
+    tip.textContent = copied ? "Текст скопирован — вставьте в MAX" : message;
+    ask.parentElement.querySelector(".ask__tip")?.remove();
+    ask.after(tip);
     return;
   }
+  if (e.target.closest(".ask__tip")) return;
   const c = e.target.closest(".card[data-i]");
   if (c) openPart(Number(c.dataset.i));
 });
 grid.addEventListener("keydown", e => {
   const c = e.target.closest(".card[data-i]");
-  if (c && e.key === "Enter") openPart(Number(c.dataset.i));
+  if (c && e.target === c && e.key === "Enter") openPart(Number(c.dataset.i));
 });
 $("modalClose").addEventListener("click", () => closeDialog(modal));
 modal.addEventListener("click", e => { if (e.target === modal) closeDialog(modal); });
@@ -983,7 +1050,7 @@ function openStatus() {
   let add = HOURS.days.includes(day) && h < HOURS.open ? 0 : 1;
   while (!HOURS.days.includes((day + add) % 7) && add < 7) add++;
   const when = add === 0 ? "сегодня" : add === 1 ? "завтра" : DAY_NAMES[(day + add) % 7];
-  return [false, `Сейчас закрыто · откроемся ${when} в ${HOURS.open}:00. Напишите в MAX — ответим, как откроемся`];
+  return [false, `Откроемся ${when} в ${HOURS.open}:00`];
 }
 function showOpenStatus() {
   const [open, text] = openStatus();

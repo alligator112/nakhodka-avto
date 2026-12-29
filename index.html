@@ -48,9 +48,9 @@
   }
   </script>
 
-  <link rel="stylesheet" href="styles.css?v=20261209b">
+  <link rel="stylesheet" href="styles.css?v=20261219ux2">
 </head>
-<body>
+<body class="store">
 
   <header class="header">
     <div class="container header__row">
@@ -65,11 +65,15 @@
         <a href="#about">О нас</a>
         <a href="#contacts">Контакты</a>
       </nav>
+      <button class="list-fab" id="listFab" type="button" title="Список запроса" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+        <span>Список</span> <b id="listCount">0</b>
+      </button>
       <a class="btn btn--max header__max" data-max href="#" target="_blank" rel="noopener" aria-label="Написать в MAX" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3C7 3 3 6.6 3 11c0 2.4 1.2 4.6 3.1 6L5 21l4.3-2.3c.9.2 1.8.3 2.7.3 5 0 9-3.6 9-8s-4-8-9-8z"/></svg>
         <span>MAX</span>
       </a>
-      <a class="btn btn--call header__call" href="tel:+79147036933">
+      <a class="btn btn--call header__call" aria-label="Позвонить в магазин" href="tel:+79147036933">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1L6.6 10.8z"/></svg>
         <span>8 914 703-69-33</span>
       </a>
@@ -79,12 +83,13 @@
   <section class="hero">
     <div class="container">
       <h1>Амортизаторы и пружины в&nbsp;Находке</h1>
-      <p class="hero__sub">KYB, OBK и ещё <span data-brands>265</span> <span data-brands-word>брендов</span>. <b data-total>76 984</b> <span data-total-word>позиции</span> с ценами, поиск по артикулу и по машине. 19 лет на Фарпосте.</p>
+      <p class="hero__sub">KYB, OBK и ещё <span data-brands>275</span> <span data-brands-word>брендов</span>. <b data-total>79 403</b> <span data-total-word>позиции</span> с ценами. Подберём детали по артикулу или номеру кузова.</p>
       <form class="search" id="searchForm" role="search">
-        <input id="searchInput" type="search" enterkeyhint="search" placeholder="Артикул, название или машина: KYB 334, камри, стойка филдер…" autocomplete="off" aria-label="Поиск по каталогу">
+        <input id="searchInput" type="search" enterkeyhint="search" placeholder="Артикул или машина" autocomplete="off" aria-label="Поиск по каталогу">
         <span class="suggest__list suggest__list--search" id="searchList" role="listbox" hidden></span>
         <button class="btn btn--accent" type="submit">Найти</button>
       </form>
+      <div class="examples">Например, <button type="button" data-example>стойка филдер</button> или <button type="button" data-example>KYB 334</button></div>
       <div class="hero__actions">
         <a class="btn btn--accent" href="tel:+79147036933">Позвонить</a>
         <a class="btn btn--max" data-max href="#" target="_blank" rel="noopener" hidden>Написать в MAX</a>
@@ -92,6 +97,7 @@
       </div>
       <details class="body-request" id="body-request">
         <summary>Проверить по номеру кузова</summary>
+        <p class="request-note">Укажите номер кузова и деталь. Подготовим сообщение для отправки в MAX.</p>
         <form class="body-request__form" id="bodyRequestForm">
           <div class="body-request__fields">
             <label>Номер кузова<input name="body" required maxlength="32" pattern=".*\S.*" placeholder="Например, ZRE152-1234567" autocapitalize="characters" spellcheck="false"></label>
@@ -113,23 +119,36 @@
 
   <main id="catalog" class="catalog container">
     <div class="catalog__head">
-      <h2 id="catalogTitle">Каталог</h2>
-      <p class="catalog__note">Цены и наличие — по прайсу от <span data-updated>19.12.2026</span>, обновляем каждую неделю. Перед покупкой подтвердим наличие по телефону или в MAX. Цены справочные и не являются публичной офертой.</p>
+      <h2 id="catalogTitle">Все запчасти</h2>
+      <p class="catalog__note">Прайс от <span data-updated>27.12.2026</span>. Цены справочные. Подтвердим наличие по телефону или в MAX.</p>
     </div>
-    <div class="filters">
-      <div class="chips" id="categoryChips"></div>
-      <div class="chips" id="carChips"></div>
-      <label class="brand-select" id="modelRow" hidden>Модель:
-        <select id="modelSelect"></select>
-      </label>
-      <label class="brand-select">Бренд:
-        <span class="suggest">
-          <input id="brandInput" type="search" enterkeyhint="done" placeholder="Все бренды — начните вводить" autocomplete="off" aria-label="Бренд">
-          <span class="suggest__list" id="brandList" role="listbox" hidden></span>
-        </span>
-      </label>
-    </div>
+    <form class="search catalog-search" id="resultsForm" role="search" aria-label="Изменить поиск">
+      <input id="resultsQuery" type="search" enterkeyhint="search" aria-label="Артикул или машина" placeholder="Артикул или машина">
+      <button class="btn btn--accent">Найти</button>
+    </form>
+    <div class="filter-summary" hidden id="filterSummary"><span></span><button type="button" id="clearFilters">Сбросить фильтры</button></div>
+    <details class="filter-panel" id="filterPanel">
+      <summary>Фильтры по разделу, машине и бренду</summary>
+      <div class="filters">
+        <div class="chips" id="categoryChips"></div>
+        <div class="chips" id="carChips"></div>
+        <label class="brand-select" id="modelRow" hidden>Модель:
+          <select id="modelSelect"></select>
+        </label>
+        <label class="brand-select">Бренд:
+          <span class="suggest">
+            <input id="brandInput" type="search" enterkeyhint="done" placeholder="Все бренды — начните вводить" autocomplete="off" aria-label="Бренд">
+            <span class="suggest__list" id="brandList" role="listbox" hidden></span>
+          </span>
+        </label>
+      </div>
+    </details>
     <p class="catalog__count" id="catalogCount" role="status"></p>
+    <div class="empty alternatives" id="otherResults" hidden>
+      <p id="otherMessage"></p>
+      <button type="button" class="btn btn--accent" id="showAll"></button>
+      <h3>Первые совпадения в каталоге</h3>
+    </div>
     <div class="empty" id="emptyState" hidden>
       <p><b id="emptyTitle">Ничего не нашлось.</b></p>
       <p>Скорее всего, нужная деталь есть или привезём под заказ. Позвоните или напишите в MAX — назовите машину или артикул.</p>
@@ -368,15 +387,6 @@
     </details>
   </footer>
 
-  <a class="call-fab" href="tel:+79147036933" aria-label="Позвонить">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1L6.6 10.8z"/></svg>
-  </a>
-
-  <button class="list-fab" id="listFab" hidden>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
-    <span>Список</span> <b id="listCount">0</b>
-  </button>
-
   <dialog class="modal" id="productModal">
     <button class="modal__close" id="modalClose" aria-label="Закрыть">×</button>
     <div id="modalBody"></div>
@@ -387,9 +397,9 @@
     <div class="modal__body" id="listBody"></div>
   </dialog>
 
-  <script src="data/parts-1.js?v=202612191756"></script>
+  <script src="data/parts-1.js?v=202612292034"></script>
   <script src="ru-search.js?v=20261117a"></script>
-  <script src="script.js?v=20261209b"></script>
+  <script src="script.js?v=20261219ux2"></script>
   <script src="metrika.js?v=20261115a"></script>
 </body>
 </html>
